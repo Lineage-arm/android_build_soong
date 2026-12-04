@@ -19,6 +19,7 @@ import (
 	"text/scanner"
 
 	"github.com/google/blueprint"
+	"github.com/google/blueprint/pathtools"
 )
 
 // ModuleErrorContext provides only methods to report errors about the current module.
@@ -123,7 +124,7 @@ type earlyModuleContext struct {
 }
 
 func (e *earlyModuleContext) Glob(globPattern string, excludes []string) Paths {
-	return Glob(e, globPattern, excludes)
+	return Glob(e, pathtools.GlobArgs{Pattern: globPattern, Excludes: excludes})
 }
 
 func (e *earlyModuleContext) GlobFiles(globPattern string, excludes []string) Paths {

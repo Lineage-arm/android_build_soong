@@ -66,10 +66,9 @@ type EarlyModulePathContext interface {
 
 var _ EarlyModulePathContext = ModuleContext(nil)
 
-// Glob globs files and directories matching globPattern relative to ModuleDir(),
-// paths in the excludes parameter will be omitted.
-func Glob(ctx EarlyModulePathContext, globPattern string, excludes []string) Paths {
-	ret, err := ctx.GlobWithDeps(globPattern, excludes)
+// Glob returns files and directories matching args.Pattern relative to ModuleDir().
+func Glob(ctx EarlyModulePathContext, args pathtools.GlobArgs) Paths {
+	ret, err := ctx.GlobWithDeps(args.Pattern, args.Excludes)
 	if err != nil {
 		ctx.ModuleErrorf("glob: %s", err.Error())
 	}
@@ -951,7 +950,7 @@ func PathsWithOptionalDefaultForModuleSrc(ctx ModuleMissingDepsPathContext, inpu
 	// Use Glob so that if the default doesn't exist, a dependency is added so that when it
 	// is created, we're run again.
 	path := filepath.Join(ctx.ModuleDir(), def)
-	return Glob(ctx, path, nil)
+	return Glob(ctx, pathtools.GlobArgs{Pattern: path})
 }
 
 // Strings returns the Paths in string form
