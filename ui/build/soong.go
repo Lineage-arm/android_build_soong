@@ -38,6 +38,7 @@ import (
 	"github.com/google/blueprint"
 	"github.com/google/blueprint/bootstrap"
 	"github.com/google/blueprint/pathtools"
+	"github.com/google/blueprint/proptools"
 
 	"google.golang.org/protobuf/proto"
 )
@@ -215,6 +216,9 @@ func (pb PrimaryBuilderFactory) primaryBuilderInvocation(config Config) bootstra
 
 	commonArgs = append(commonArgs, "-l", filepath.Join(pb.config.FileListDir(), "Android.bp.list"))
 	invocationEnv := make(map[string]string)
+	if limit := os.Getenv("GOMEMLIMIT"); limit != "" {
+		invocationEnv["GOMEMLIMIT"] = proptools.NinjaAndShellEscapeIncludingSpaces(limit)
+	}
 	if pb.debugPort != "" {
 		//debug mode
 		commonArgs = append(commonArgs, "--delve_listen", pb.debugPort,
