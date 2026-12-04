@@ -39,12 +39,18 @@ var (
 		if override := ctx.Config().Getenv("LLVM_BINDGEN_PREBUILTS_VERSION"); override != "" {
 			return override
 		}
+		if ctx.Config().PrebuiltOS() == "linux-arm64" {
+			return "clang-r596125"
+		}
 		return bindgenClangVersion
 	})
 
 	//TODO(b/160803703) Use a prebuilt bindgen instead of the built bindgen.
 	_ = pctx.HostBinToolVariable("bindgenCmd", "bindgen")
 	_ = pctx.VariableFunc("bindgenHostPrebuiltTag", func(ctx android.PackageVarContext) string {
+		if ctx.Config().PrebuiltOS() == "linux-arm64" {
+			return "linux-arm64"
+		}
 		if ctx.Config().UseHostMusl() {
 			// This is a hack to use the glibc bindgen binary until we have a musl version checked in.
 			return "linux-x86"
@@ -53,7 +59,7 @@ var (
 		}
 	})
 	_ = pctx.VariableFunc("bindgenClangLibdir", func(ctx android.PackageVarContext) string {
-		if ctx.Config().UseHostMusl() {
+		if ctx.Config().UseHostMusl() && ctx.Config().PrebuiltOS() != "linux-arm64" {
 			return "musl/lib/"
 		} else {
 			return "lib/"
