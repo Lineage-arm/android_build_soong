@@ -135,6 +135,11 @@ var Configuration = map[string]PathConfig{
 }
 
 func init() {
+	if runtime.GOOS == "linux" && runtime.GOARCH == "arm64" {
+		// Kernel builds use these tools from the host distribution.
+		Configuration["lz4"] = Allowed
+		Configuration["pahole"] = Allowed
+	}
 	if runtime.GOOS == "darwin" {
 		Configuration["sw_vers"] = Allowed
 		Configuration["xcrun"] = Allowed
