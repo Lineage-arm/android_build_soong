@@ -216,8 +216,10 @@ func (pb PrimaryBuilderFactory) primaryBuilderInvocation(config Config) bootstra
 
 	commonArgs = append(commonArgs, "-l", filepath.Join(pb.config.FileListDir(), "Android.bp.list"))
 	invocationEnv := make(map[string]string)
-	if limit := os.Getenv("GOMEMLIMIT"); limit != "" {
-		invocationEnv["GOMEMLIMIT"] = proptools.NinjaAndShellEscapeIncludingSpaces(limit)
+	for _, name := range []string{"GOMEMLIMIT", "GOMAXPROCS"} {
+		if value := os.Getenv(name); value != "" {
+			invocationEnv[name] = proptools.NinjaAndShellEscapeIncludingSpaces(value)
+		}
 	}
 	if pb.debugPort != "" {
 		//debug mode
