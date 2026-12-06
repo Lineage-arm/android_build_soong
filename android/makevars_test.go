@@ -1,9 +1,69 @@
 package android
 
 import (
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
 	"regexp"
+	"strings"
 	"testing"
+	"time"
 )
+
+func TestWriteGeneratedMakefile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "out", "generated.mk")
+	write := func(content string) {
+		t.Helper()
+		err := writeGeneratedMakefile(path, func(w io.Writer) error {
+			_, err := io.WriteString(w, content)
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	checkContents := func(want string) {
+		t.Helper()
+		got, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(got) != want {
+			t.Fatal("generated Makefile contents differ")
+		}
+	}
+
+	prefix := strings.Repeat("out/soong/file\n", 10_000)
+	original := prefix + "a"
+	write(original)
+	checkContents(original)
+	timestamp := time.Unix(1_000_000_000, 0)
+	if err := os.Chtimes(path, timestamp, timestamp); err != nil {
+		t.Fatal(err)
+	}
+	write(original)
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !info.ModTime().Equal(timestamp) {
+		t.Fatalf("unchanged Makefile has a new timestamp %v", info.ModTime())
+	}
+
+	changed := prefix + "b"
+	write(changed)
+	checkContents(changed)
+
+	generationErr := errors.New("generation failed")
+	if err := writeGeneratedMakefile(path, func(w io.Writer) error {
+		io.WriteString(w, "partial")
+		return generationErr
+	}); !errors.Is(err, generationErr) {
+		t.Fatalf("got %v, want %v", err, generationErr)
+	}
+	checkContents(changed)
+}
 
 func TestDistFilesInGenerateAndroidBuildActions(t *testing.T) {
 	result := GroupFixturePreparers(
