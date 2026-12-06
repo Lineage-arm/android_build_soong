@@ -335,12 +335,13 @@ func TestInstall(t *testing.T) {
 
 	hostOutputRule := func(name string) TestingBuildParams { return module(name, true).Output(name) }
 
+	hostOut := filepath.Join("out", "host", result.Config.PrebuiltOS())
 	hostInstallRule := func(name string) TestingBuildParams {
-		return module(name, true).Output(filepath.Join("out/host/linux-x86", name))
+		return module(name, true).Output(filepath.Join(hostOut, name))
 	}
 
 	hostSymlinkRule := func(name string) TestingBuildParams {
-		return module(name, true).Output(filepath.Join("out/host/linux-x86/symlinks", name))
+		return module(name, true).Output(filepath.Join(hostOut, "symlinks", name))
 	}
 
 	assertInputs := func(params TestingBuildParams, inputs ...Path) {
@@ -463,12 +464,13 @@ func TestInstallKatiEnabled(t *testing.T) {
 
 	hostOutputRule := func(name string) TestingBuildParams { return module(name, true).Output(name) }
 
+	hostOut := filepath.Join("out", "host", result.Config.PrebuiltOS())
 	hostInstallRule := func(name string) InstallMakeRule {
-		return ruleForOutput(filepath.Join("out/host/linux-x86", name))
+		return ruleForOutput(filepath.Join(hostOut, name))
 	}
 
 	hostSymlinkRule := func(name string) InstallMakeRule {
-		return ruleForOutput(filepath.Join("out/host/linux-x86/symlinks", name))
+		return ruleForOutput(filepath.Join(hostOut, "symlinks", name))
 	}
 
 	assertDeps := func(rule InstallMakeRule, deps ...string) {

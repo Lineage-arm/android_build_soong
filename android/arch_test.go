@@ -310,10 +310,14 @@ func TestArchMutator(t *testing.T) {
 
 	switch runtime.GOOS {
 	case "linux":
-		buildOSVariants = []string{"linux_glibc_x86_64", "linux_glibc_x86"}
-		buildOS64Variants = []string{"linux_glibc_x86_64"}
-		buildOS32Variants = []string{"linux_glibc_x86"}
-		buildOSCommonVariant = "linux_glibc_common"
+		hostOS := "linux_glibc"
+		if runtime.GOARCH == "arm64" {
+			hostOS = "linux_musl"
+		}
+		buildOSVariants = []string{hostOS + "_x86_64", hostOS + "_x86"}
+		buildOS64Variants = []string{hostOS + "_x86_64"}
+		buildOS32Variants = []string{hostOS + "_x86"}
+		buildOSCommonVariant = hostOS + "_common"
 	case "darwin":
 		buildOSVariants = []string{"darwin_x86_64"}
 		buildOS64Variants = []string{"darwin_x86_64"}
@@ -671,8 +675,13 @@ func TestArchProperties(t *testing.T) {
 			},
 		},
 		{
-			name: "linux",
+			name: "linux_glibc",
 			goOS: "linux",
+			preparer: FixtureModifyConfig(func(config Config) {
+				// Check glibc property selection on both Linux host architectures.
+				config.BuildOS = Linux
+				modifyTestConfigToSupportArchMutator(config)
+			}),
 			results: []result{
 				{
 					module:   "foo",

@@ -126,7 +126,12 @@ func TestRuleBuilder_DeleteTemporaryFiles(t *testing.T) {
 	os := ctx.Config().PrebuiltOS()
 
 	assertStringEquals(t, "cp a out/soong/b && cp out/soong/b out/soong/c && prebuilts/build-tools/path/"+os+"/rm -f out/soong/b", strings.Join(rule.Commands(), " && "))
-	assertStringEquals(t, "cp, prebuilts/build-tools/"+os+"/bin/toybox, prebuilts/build-tools/path/"+os+"/rm", strings.Join(rule.Tools().Strings(), ", "))
+	tools := []string{"cp"}
+	if ctx.Config().BuildOS == LinuxMusl {
+		tools = append(tools, "out/host/"+os+"/lib64/libc_musl.so")
+	}
+	tools = append(tools, "prebuilts/build-tools/"+os+"/bin/toybox", "prebuilts/build-tools/path/"+os+"/rm")
+	AssertArrayString(t, "tool dependencies", tools, rule.Tools().Strings())
 	assertStringEquals(t, "a", strings.Join(rule.Inputs().Strings(), ", "))
 	assertStringEquals(t, "out/soong/c", strings.Join(rule.Outputs().Strings(), ", "))
 }
