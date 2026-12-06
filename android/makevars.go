@@ -15,12 +15,10 @@
 package android
 
 import (
-	"bufio"
 	"bytes"
 	"cmp"
 	"fmt"
 	"io"
-	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -349,7 +347,7 @@ func (s *makeVarsSingleton) GenerateBuildActions(ctx SingletonContext) {
 
 	var lateForTesting, installsForTesting bytes.Buffer
 	captureOutput := ctx.Config().RunningInsideUnitTest()
-	if err := writeGeneratedMakefile(lateOutFile, func(w io.Writer) error {
+	if err := writeGeneratedFile(lateOutFile, func(w io.Writer) error {
 		if captureOutput {
 			w = io.MultiWriter(w, &lateForTesting)
 		}
@@ -359,7 +357,7 @@ func (s *makeVarsSingleton) GenerateBuildActions(ctx SingletonContext) {
 		ctx.Errorf(err.Error())
 	}
 
-	if err := writeGeneratedMakefile(installsFile, func(w io.Writer) error {
+	if err := writeGeneratedFile(installsFile, func(w io.Writer) error {
 		if captureOutput {
 			w = io.MultiWriter(w, &installsForTesting)
 		}
@@ -375,85 +373,6 @@ func (s *makeVarsSingleton) GenerateBuildActions(ctx SingletonContext) {
 		s.installsForTesting = installsForTesting.Bytes()
 		s.lateForTesting = lateForTesting.Bytes()
 	}
-}
-
-// writeGeneratedMakefile streams a large Makefile to a temporary file and
-// preserves the existing file's timestamp when its contents are identical.
-func writeGeneratedMakefile(filename string, write func(io.Writer) error) error {
-	dir := filepath.Dir(filename)
-	if err := os.MkdirAll(dir, 0777); err != nil {
-		return err
-	}
-	tempDir, err := os.MkdirTemp(dir, ".makefile-")
-	if err != nil {
-		return err
-	}
-	defer os.RemoveAll(tempDir)
-
-	tempName := filepath.Join(tempDir, filepath.Base(filename))
-	file, err := os.OpenFile(tempName, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0666)
-	if err != nil {
-		return err
-	}
-	defer file.Close()
-
-	buffer := bufio.NewWriterSize(file, 64*1024)
-	if err := write(buffer); err != nil {
-		return err
-	}
-	if err := buffer.Flush(); err != nil {
-		return err
-	}
-
-	old, err := os.Open(filename)
-	if err == nil {
-		defer old.Close()
-		info, err := old.Stat()
-		if err != nil {
-			return err
-		}
-		same, err := compareGeneratedMakefile(file, old, info.Size())
-		if err != nil || same {
-			return err
-		}
-		if err := file.Chmod(info.Mode().Perm()); err != nil {
-			return err
-		}
-	} else if !os.IsNotExist(err) {
-		return err
-	}
-
-	if err := file.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tempName, filename)
-}
-
-func compareGeneratedMakefile(generated, old *os.File, oldSize int64) (bool, error) {
-	newSize, err := generated.Seek(0, io.SeekCurrent)
-	if err != nil || newSize != oldSize {
-		return false, err
-	}
-	if _, err := generated.Seek(0, io.SeekStart); err != nil {
-		return false, err
-	}
-
-	const blockSize = 64 * 1024
-	var newBlock, oldBlock [blockSize]byte
-	for remaining := newSize; remaining > 0; {
-		block := min(remaining, blockSize)
-		if _, err := io.ReadFull(generated, newBlock[:block]); err != nil {
-			return false, err
-		}
-		if _, err := io.ReadFull(old, oldBlock[:block]); err != nil {
-			return false, err
-		}
-		if !bytes.Equal(newBlock[:block], oldBlock[:block]) {
-			return false, nil
-		}
-		remaining -= block
-	}
-	return true, nil
 }
 
 func (s *makeVarsSingleton) writeVars(vars []makeVarsVariable) []byte {

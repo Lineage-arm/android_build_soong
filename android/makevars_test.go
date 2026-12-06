@@ -15,7 +15,7 @@ func TestWriteGeneratedMakefile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "out", "generated.mk")
 	write := func(content string) {
 		t.Helper()
-		err := writeGeneratedMakefile(path, func(w io.Writer) error {
+		err := writeGeneratedFile(path, func(w io.Writer) error {
 			_, err := io.WriteString(w, content)
 			return err
 		})
@@ -56,7 +56,7 @@ func TestWriteGeneratedMakefile(t *testing.T) {
 	checkContents(changed)
 
 	generationErr := errors.New("generation failed")
-	if err := writeGeneratedMakefile(path, func(w io.Writer) error {
+	if err := writeGeneratedFile(path, func(w io.Writer) error {
 		io.WriteString(w, "partial")
 		return generationErr
 	}); !errors.Is(err, generationErr) {

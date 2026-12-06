@@ -599,7 +599,7 @@ func (c *androidMkSingleton) GenerateBuildActions(ctx SingletonContext) {
 func translateAndroidMk(ctx SingletonContext, absMkFile string, moduleInfoJSONPath WritablePath, mods []ModuleOrProxy) error {
 	var moduleInfoJSONs []*ModuleInfoJSON
 
-	err := writeGeneratedMakefile(absMkFile, func(w io.Writer) error {
+	err := writeGeneratedFile(absMkFile, func(w io.Writer) error {
 		fmt.Fprintln(w, "LOCAL_MODULE_MAKEFILE := $(lastword $(MAKEFILE_LIST))")
 
 		typeStats := make(map[string]int)

@@ -21,12 +21,8 @@ import (
 	"android/soong/java"
 	"android/soong/rust"
 	"archive/zip"
-	"bytes"
-	"encoding/json"
-	"fmt"
 	"io"
-	"os"
-	"path/filepath"
+	"iter"
 
 	"github.com/google/blueprint"
 	"github.com/google/blueprint/proptools"
@@ -103,9 +99,30 @@ func soongApiSingletonFactory() android.Singleton {
 type soongApiSingleton struct{}
 
 func (c *soongApiSingleton) GenerateBuildActions(ctx android.SingletonContext) {
-	var records []SoongApiModuleRecord
+	product := "generic"
+	if ctx.Config().HasDeviceProduct() {
+		product = ctx.Config().DeviceProduct()
+	}
 
+	zipPath := android.PathForOutput(ctx, "soong_api", product, "soong_api.zip")
+	if err := android.WriteGeneratedFileToOutputDir(zipPath, func(w io.Writer) error {
+		return writeRecordsZip(w, func(yield func(*SoongApiModuleRecord) bool) {
+			c.visitRecords(ctx, yield)
+		})
+	}); err != nil {
+		ctx.Errorf("Failed to write %s: %s", zipPath, err)
+		return
+	}
+
+	c.generateDatabaseRules(ctx, zipPath, product)
+}
+
+func (c *soongApiSingleton) visitRecords(ctx android.SingletonContext, yield func(*SoongApiModuleRecord) bool) {
+	more := true
 	ctx.VisitAllModuleProxies(func(m android.ModuleProxy) {
+		if !more {
+			return
+		}
 		commonInfo, ok := android.OtherModuleProvider(ctx, m, android.CommonModuleInfoProvider)
 
 		if !ok {
@@ -131,11 +148,8 @@ func (c *soongApiSingleton) GenerateBuildActions(ctx android.SingletonContext) {
 		// Final data deduplication and cleanup
 		c.cleanupRecord(&record)
 
-		records = append(records, record)
+		more = yield(&record)
 	})
-
-	// Export collected data to JSON, ZIP and DB
-	c.exportRecords(ctx, records)
 }
 
 // fillCommonMetadata extracts basic platform and build artifact information.
@@ -293,41 +307,38 @@ func (c *soongApiSingleton) cleanupRecord(record *SoongApiModuleRecord) {
 	record.HeaderLibs = android.FirstUniqueStrings(record.HeaderLibs)
 }
 
-// exportRecords serializes the metadata and sets up the build rules for the zip and database.
-func (c *soongApiSingleton) exportRecords(ctx android.SingletonContext, records []SoongApiModuleRecord) {
-	jsonData, err := json.MarshalIndent(records, "", "  ")
+func writeRecordsZip(w io.Writer, records iter.Seq[*SoongApiModuleRecord]) error {
+	archive := zip.NewWriter(w)
+	entry, err := archive.Create("soong_api.json")
 	if err != nil {
-		ctx.Errorf("Failed to marshal soong api records: %s", err)
-		return
+		return err
 	}
-
-	// Create the ZIP content directly in memory.
-	var zipBuf bytes.Buffer
-	zipWriter := zip.NewWriter(&zipBuf)
-
-	// Create a file entry within the ZIP named "soong_api.json".
-	f, err := zipWriter.Create("soong_api.json")
-	if err != nil {
-		ctx.Errorf("Failed to create zip entry: %s", err)
-		return
+	output := android.NewJSONWriter(entry, "  ", "  ")
+	empty := true
+	for record := range records {
+		separator := ",\n  "
+		if empty {
+			separator = "[\n  "
+			empty = false
+		}
+		output.WriteString(separator)
+		output.Encode(record)
+		if err := output.Err(); err != nil {
+			return err
+		}
 	}
-	if _, err := f.Write(jsonData); err != nil {
-		ctx.Errorf("Failed to write json to zip: %s", err)
-		return
+	if empty {
+		output.WriteString("null")
+	} else {
+		output.WriteString("\n]")
 	}
-	zipWriter.Close()
-
-	// Use TARGET_PRODUCT (DeviceProduct) to partition the output directory.
-	product := "generic" // Fallback for safety
-	if ctx.Config().HasDeviceProduct() {
-		product = ctx.Config().DeviceProduct()
+	if err := output.Err(); err != nil {
+		return err
 	}
+	return archive.Close()
+}
 
-	// Output path for soong_api.zip
-	// Path: out/soong/soong_api/<product>/soong_api.zip
-	zipPath := android.PathForOutput(ctx, "soong_api", product, "soong_api.zip")
-	WriteContentToFile(zipPath, zipBuf.String())
-
+func (c *soongApiSingleton) generateDatabaseRules(ctx android.SingletonContext, zipPath android.OutputPath, product string) {
 	ctx.DistForGoal("droid", zipPath)
 
 	// Generate the soong_api.db using the ZIP file as the input source.
@@ -363,37 +374,4 @@ func pathsToStrings[T android.Path](paths []T) []string {
 		ret[i] = p.String()
 	}
 	return ret
-}
-
-// WriteContentToFile writes content to the given Path no matter what the file exist.
-func WriteContentToFile(path android.Path, content string) {
-	// 1. Convert Path to an absolute path string (e.g., "/usr/local/xxx/git_main/out/soong/soong_api/...")
-	filePath := absolutePath(path.String())
-
-	// 2. Get the directory path
-	dir := filepath.Dir(filePath)
-
-	// 3. Create the directory if it doesn't exist
-	if err := os.MkdirAll(dir, 0755); err != nil {
-		panic(fmt.Errorf("failed to create directory %q: %w", dir, err))
-	}
-
-	// 4. Create the file
-	f, err := os.Create(filePath)
-	if err != nil {
-		panic(fmt.Errorf("failed to create file %q: %w", filePath, err))
-	}
-	defer f.Close()
-
-	// 5. Write content
-	if _, err := io.WriteString(f, content); err != nil {
-		panic(fmt.Errorf("failed to write content to %q: %w", filePath, err))
-	}
-}
-
-func absolutePath(path string) string {
-	if filepath.IsAbs(path) {
-		return path
-	}
-	return filepath.Join(android.AbsSrcDirForExistingUseCases(), path)
 }

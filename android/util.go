@@ -16,9 +16,12 @@ package android
 
 import (
 	"bufio"
+	"bytes"
 	"cmp"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -29,6 +32,43 @@ import (
 
 	"github.com/google/blueprint/proptools"
 )
+
+// JSONWriter encodes one formatted value at a time and lets callers supply
+// the surrounding delimiters. Err reports the first error.
+type JSONWriter struct {
+	output  io.Writer
+	value   bytes.Buffer
+	encoder *json.Encoder
+	err     error
+}
+
+func NewJSONWriter(output io.Writer, prefix, indent string) *JSONWriter {
+	w := &JSONWriter{output: output}
+	w.encoder = json.NewEncoder(&w.value)
+	w.encoder.SetIndent(prefix, indent)
+	return w
+}
+
+func (w *JSONWriter) WriteString(text string) {
+	if w.err == nil {
+		_, w.err = io.WriteString(w.output, text)
+	}
+}
+
+func (w *JSONWriter) Encode(value any) {
+	if w.err != nil {
+		return
+	}
+	w.value.Reset()
+	if w.err = w.encoder.Encode(value); w.err == nil {
+		data := w.value.Bytes()
+		_, w.err = w.output.Write(data[:len(data)-1]) // Strip the encoder's trailing newline.
+	}
+}
+
+func (w *JSONWriter) Err() error {
+	return w.err
+}
 
 // CopyOf returns a new slice that has the same contents as s.
 func CopyOf[T any](s []T) []T {

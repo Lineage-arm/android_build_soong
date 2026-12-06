@@ -15,7 +15,10 @@
 package android
 
 import (
+	"bufio"
+	"bytes"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -2545,6 +2548,91 @@ func WriteFileToOutputDir(path WritablePath, data []byte, perm os.FileMode) erro
 		return err
 	}
 	return pathtools.WriteFileIfChanged(absPath, data, perm)
+}
+
+// WriteGeneratedFileToOutputDir streams an output and preserves its timestamp
+// when the generated contents match the existing file.
+func WriteGeneratedFileToOutputDir(path WritablePath, write func(io.Writer) error) error {
+	return writeGeneratedFile(absolutePath(path.String()), write)
+}
+
+// writeGeneratedFile streams an output to a temporary file and
+// preserves the existing file's timestamp when its contents are identical.
+func writeGeneratedFile(filename string, write func(io.Writer) error) error {
+	dir := filepath.Dir(filename)
+	if err := os.MkdirAll(dir, 0777); err != nil {
+		return err
+	}
+	tempDir, err := os.MkdirTemp(dir, ".soong-generated-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(tempDir)
+
+	tempName := filepath.Join(tempDir, filepath.Base(filename))
+	file, err := os.OpenFile(tempName, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0666)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+
+	buffer := bufio.NewWriterSize(file, 64*1024)
+	if err := write(buffer); err != nil {
+		return err
+	}
+	if err := buffer.Flush(); err != nil {
+		return err
+	}
+
+	old, err := os.Open(filename)
+	if err == nil {
+		defer old.Close()
+		info, err := old.Stat()
+		if err != nil {
+			return err
+		}
+		same, err := compareGeneratedFile(file, old, info.Size())
+		if err != nil || same {
+			return err
+		}
+		if err := file.Chmod(info.Mode().Perm()); err != nil {
+			return err
+		}
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+
+	if err := file.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tempName, filename)
+}
+
+func compareGeneratedFile(generated, old *os.File, oldSize int64) (bool, error) {
+	newSize, err := generated.Seek(0, io.SeekCurrent)
+	if err != nil || newSize != oldSize {
+		return false, err
+	}
+	if _, err := generated.Seek(0, io.SeekStart); err != nil {
+		return false, err
+	}
+
+	const blockSize = 64 * 1024
+	var newBlock, oldBlock [blockSize]byte
+	for remaining := newSize; remaining > 0; {
+		block := min(remaining, blockSize)
+		if _, err := io.ReadFull(generated, newBlock[:block]); err != nil {
+			return false, err
+		}
+		if _, err := io.ReadFull(old, oldBlock[:block]); err != nil {
+			return false, err
+		}
+		if !bytes.Equal(newBlock[:block], oldBlock[:block]) {
+			return false, nil
+		}
+		remaining -= block
+	}
+	return true, nil
 }
 
 func RemoveAllOutputDir(path WritablePath) error {
