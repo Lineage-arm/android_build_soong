@@ -1507,8 +1507,17 @@ type OutputPath struct {
 }
 
 func (p OutputPath) withRel(rel string) OutputPath {
-	p.basePath = p.basePath.withRel(rel)
-	p.fullPath = filepath.Join(p.fullPath, rel)
+	fullPath := filepath.Join(p.fullPath, rel)
+	prefixLength := len(p.fullPath) - len(p.path)
+	// Paths rooted in the output directory can share the full path's backing
+	// string when the join stays inside the original path.
+	if p.path != "" && prefixLength > 0 && p.fullPath[prefixLength-1] == filepath.Separator &&
+		strings.HasSuffix(p.fullPath, p.path) && filepath.IsLocal(rel) {
+		p.basePath = basePath{path: fullPath[prefixLength:], rel: rel}
+	} else {
+		p.basePath = p.basePath.withRel(rel)
+	}
+	p.fullPath = fullPath
 	return p
 }
 
