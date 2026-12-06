@@ -268,6 +268,13 @@ func runSoongOnlyBuild(ctx *android.Context) (string, []string) {
 		stopBefore = bootstrap.DoEverything
 	}
 
+	if stopBefore == bootstrap.DoEverything && ctx.Config().IsEnvTrue("SOONG_SPILL_MODULE_ACTIONS") &&
+		!ctx.GetIncrementalEnabled() {
+		maybeQuit(ctx.EnableModuleActionSpill(shared.JoinPath(topDir, ctx.Config().SoongOutDir())),
+			"enabling temporary module actions")
+		defer ctx.CloseModuleActionSpill()
+	}
+
 	ninjaDeps, err := bootstrap.RunBlueprint(cmdlineArgs.Args, stopBefore, ctx.Context, ctx.Config())
 	maybeQuit(err, "")
 
