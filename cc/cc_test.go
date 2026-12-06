@@ -15,6 +15,8 @@
 package cc
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"os"
 	"reflect"
@@ -34,6 +36,46 @@ func init() {
 
 func TestMain(m *testing.M) {
 	os.Exit(m.Run())
+}
+
+func TestWriteCCDepsJSON(t *testing.T) {
+	modules := map[string]ccIdeInfo{
+		"libz":    {Srcs: []string{"z.c"}},
+		"lib<&>a": {Local_C_flags: ccParameters{FlagParameters: []string{"-DNAME=\"a\""}}},
+	}
+	for _, test := range []struct {
+		name      string
+		compilers ccDepsCompilers
+		modules   map[string]ccIdeInfo
+	}{
+		{name: "empty"},
+		{name: "compilers only", compilers: ccDepsCompilers{Clang: "clang", ClangPP: "clang++"}},
+		{name: "modules only", modules: modules},
+		{name: "compilers and modules", compilers: ccDepsCompilers{Clang: "clang", ClangPP: "clang++"}, modules: modules},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			want, err := json.MarshalIndent(struct {
+				ccDepsCompilers
+				Modules map[string]ccIdeInfo `json:"modules,omitempty"`
+			}{test.compilers, test.modules}, "", "\t")
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got bytes.Buffer
+			if err := writeCCDepsJSON(&got, test.compilers, func(yield func(string, ccIdeInfo) bool) {
+				for _, name := range android.SortedKeys(test.modules) {
+					if !yield(name, test.modules[name]) {
+						return
+					}
+				}
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(got.Bytes(), want) {
+				t.Fatalf("got %s\nwant %s", got.Bytes(), want)
+			}
+		})
+	}
 }
 
 var prepareForCcTest = android.GroupFixturePreparers(

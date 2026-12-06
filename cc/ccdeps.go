@@ -16,7 +16,8 @@ package cc
 
 import (
 	"encoding/json"
-	"fmt"
+	"io"
+	"iter"
 	"path"
 	"sort"
 	"strings"
@@ -70,40 +71,56 @@ type ccParameters struct {
 	RelativeFilePathFlags  map[string]string `json:"relative_file_path,omitempty"`
 }
 
-type ccMapIdeInfos map[string]ccIdeInfo
+type ccDepsCompilers struct {
+	Clang   string `json:"clang,omitempty"`
+	ClangPP string `json:"clang++,omitempty"`
+}
 
-type ccDeps struct {
-	C_clang   string        `json:"clang,omitempty"`
-	Cpp_clang string        `json:"clang++,omitempty"`
-	Modules   ccMapIdeInfos `json:"modules,omitempty"`
+type ccIdeModule struct {
+	module    android.ModuleProxy
+	info      *CcInfo
+	preferred bool
 }
 
 func (c *ccdepsGeneratorSingleton) GenerateBuildActions(ctx android.SingletonContext) {
 	// (b/204397180) Generate module_bp_cc_deps.json by default.
-	moduleDeps := ccDeps{}
-	moduleInfos := map[string]ccIdeInfo{}
-
-	// Track if best variant (device arch match) has been found.
-	bestVariantFound := map[string]bool{}
-
 	pathToCC, _ := evalVariable(ctx, "${config.ClangBin}/")
-	moduleDeps.C_clang = fmt.Sprintf("%s%s", buildCMakePath(pathToCC), cClang)
-	moduleDeps.Cpp_clang = fmt.Sprintf("%s%s", buildCMakePath(pathToCC), cppClang)
+	compilerDir := buildCMakePath(pathToCC)
+	compilers := ccDepsCompilers{Clang: compilerDir + cClang, ClangPP: compilerDir + cppClang}
 
+	// Select a variant for each module before computing its IDE flags.
+	modules := make(map[string]ccIdeModule)
 	ctx.VisitAllModuleProxies(func(module android.ModuleProxy) {
-		if ccModule, ok := android.OtherModuleProvider(ctx, module, CcInfoProvider); ok {
-			if ccModule.CompilerInfo != nil {
-				generateCLionProjectData(ctx, module, ccModule, bestVariantFound, moduleInfos)
-			}
+		info, ok := android.OtherModuleProvider(ctx, module, CcInfoProvider)
+		if !ok || info.CompilerInfo == nil || len(info.CompilerInfo.Srcs) == 0 {
+			return
+		}
+		common := android.OtherModulePointerProviderOrDefault(ctx, module, android.CommonModuleInfoProvider)
+		name := common.BaseModuleName
+		previous, seen := modules[name]
+		if previous.preferred {
+			return
+		}
+		target := common.Target
+		preferred := target.Os.Class == android.Device && target.Arch.ArchType.Name == ctx.DeviceConfig().DeviceArch()
+		if preferred || !seen {
+			modules[name] = ccIdeModule{module: module, info: info, preferred: preferred}
 		}
 	})
 
-	moduleDeps.Modules = moduleInfos
-
 	ccfpath := android.PathForOutput(ctx, ccdepsJsonFileName)
-	err := createJsonFile(moduleDeps, ccfpath)
-	if err != nil {
-		ctx.Errorf(err.Error())
+	if err := android.WriteGeneratedFileToOutputDir(ccfpath, func(w io.Writer) error {
+		return writeCCDepsJSON(w, compilers, func(yield func(string, ccIdeInfo) bool) {
+			for _, name := range android.SortedKeys(modules) {
+				module := modules[name]
+				if !yield(name, generateCLionProjectData(ctx, module.module, module.info, name)) {
+					return
+				}
+			}
+		})
+	}); err != nil {
+		ctx.Errorf("Writing cc deps to %s failed: %s", ccfpath, err)
+		return
 	}
 	c.outputPath = ccfpath
 
@@ -170,29 +187,8 @@ func parseCompilerCCParameters(ctx android.SingletonContext, params []string) cc
 }
 
 func generateCLionProjectData(ctx android.SingletonContext, module android.ModuleProxy,
-	ccModule *CcInfo, bestVariantFound map[string]bool, moduleInfos map[string]ccIdeInfo) {
-	commonInfo := android.OtherModuleProviderOrDefault(ctx, module, android.CommonModuleInfoProvider)
-	moduleName := commonInfo.BaseModuleName
+	ccModule *CcInfo, moduleName string) ccIdeInfo {
 	srcs := ccModule.CompilerInfo.Srcs
-	target := commonInfo.Target
-	// Skip if best variant has already been found.
-	if bestVariantFound[moduleName] {
-		return
-	}
-
-	// Skip if sources are empty.
-	if len(srcs) == 0 {
-		return
-	}
-
-	// Check if device arch matches, in which case this is the best variant and takes precedence.
-	if target.Os.Class == android.Device && target.Arch.ArchType.Name == ctx.DeviceConfig().DeviceArch() {
-		bestVariantFound[moduleName] = true
-	} else if _, ok := moduleInfos[moduleName]; ok {
-		// Skip because this isn't the best variant and a previous one has already been added.
-		// Heuristically, ones that appear first are likely to be more relevant.
-		return
-	}
 
 	dpInfo := ccIdeInfo{}
 
@@ -213,7 +209,7 @@ func generateCLionProjectData(ctx android.SingletonContext, module android.Modul
 
 	dpInfo.Module_name = moduleName
 
-	moduleInfos[moduleName] = dpInfo
+	return dpInfo
 }
 
 type Deal struct {
@@ -243,14 +239,37 @@ func sortMap(moduleInfos map[string]ccIdeInfo) map[string]ccIdeInfo {
 	return m
 }
 
-func createJsonFile(moduleDeps ccDeps, ccfpath android.WritablePath) error {
-	buf, err := json.MarshalIndent(moduleDeps, "", "\t")
+func writeCCDepsJSON(w io.Writer, compilers ccDepsCompilers, modules iter.Seq2[string, ccIdeInfo]) error {
+	header, err := json.MarshalIndent(compilers, "", "\t")
 	if err != nil {
-		return fmt.Errorf("JSON marshal of cc deps failed: %s", err)
+		return err
 	}
-	err = android.WriteFileToOutputDir(ccfpath, buf, 0666)
-	if err != nil {
-		return fmt.Errorf("Writing cc deps to %s failed: %s", ccfpath.String(), err)
+	output := android.NewJSONWriter(w, "\t\t", "\t")
+	empty := true
+	for name, info := range modules {
+		if empty {
+			if len(header) == len("{}") {
+				output.WriteString("{")
+			} else {
+				output.WriteString(string(header[:len(header)-2]) + ",")
+			}
+			output.WriteString("\n\t\"modules\": {\n")
+			empty = false
+		} else {
+			output.WriteString(",\n")
+		}
+		output.WriteString("\t\t")
+		output.Encode(name)
+		output.WriteString(": ")
+		output.Encode(&info)
+		if err := output.Err(); err != nil {
+			return err
+		}
 	}
-	return nil
+	if empty {
+		output.WriteString(string(header))
+	} else {
+		output.WriteString("\n\t}\n}")
+	}
+	return output.Err()
 }
